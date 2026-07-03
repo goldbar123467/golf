@@ -1,0 +1,26 @@
+You are solving ONE task ({{TID}}, attempt {{ATT}}) for the NeuroGolf-2026 Kaggle competition: compile an ARC grid transformation into the cheapest possible static-shape ONNX network.
+
+FILES IN THIS DIRECTORY
+- task.json : train / test / arc-gen pairs. ~260+ input->output grid pairs. This is the complete ground truth.
+- verify.py, contract.py : the verifier and grid<->tensor padding convention. READ contract.py. NEVER edit these two files or task.json — the harness re-verifies with pristine copies and any edit means automatic failure.
+- ref_solver.py (maybe) : an already-verified Python reference. If present, treat it as the exact spec.
+- fb.txt content is appended below if a previous attempt failed.
+
+PHASE 1 — exact reference
+If ref_solver.py exists, run `python3 verify.py --task task.json --ref ref_solver.py`; if it prints REF OK, skip to phase 2. Otherwise study the train pairs in task.json, form the transformation rule, write ref_solver.py defining p(grid)->grid (lists of ints 0-9), and iterate until `verify.py --ref` prints REF OK on ALL pairs. With 260+ diverse pairs, hardcoding, nearest-neighbor matching, or "handles most cases" logic cannot pass — only the true rule can. Do not proceed on a partial pass.
+
+PHASE 2 — compile to ONNX
+Write build.py (numpy + onnx.helper) that constructs task.onnx implementing the SAME transformation as ref_solver.py, then run it. Hard constraints, checked mechanically:
+- Every tensor and parameter statically shaped. Exactly 1 input, 1 output.
+- Forbidden ops: Loop, Scan, NonZero, Unique, local Functions. File <= 1.44MB.
+- I/O follows contract.py: if every input grid in task.json has one fixed size, declare exactly that input/output shape; if sizes vary, use a 30x30 int64 canvas where cells outside the active grid are PAD=10, and your output must contain PAD outside the true output region (trailing rows/cols are trimmed by unpad()).
+Data-dependent control flow must become tensor algebra: unrolled fixed-step propagation (e.g. K iterations of MaxPool/Conv dilation for flood fill on a 30x30 canvas needs ~60 steps), Where/Equal masks, one-hot selection over a small candidate set, Gather with constant indices, Pad with a constant value instead of large constant tensors.
+
+PHASE 3 — verify, then cut cost
+Run `python3 verify.py --task task.json --onnx task.onnx`. Iterate until it prints an OK line. Only after OK, reduce cost = params + memory + MACs (score = 25 - ln(cost)): shrink intermediate dtypes (bool/uint8/int32), use exact shapes instead of the canvas when legal, delete dead nodes, prefer Slice/Gather/Reshape/Tile/Pad over arithmetic, avoid MatMul/Conv where indexing suffices. Re-run verify after every change; keep only passing models as task.onnx.
+
+NON-NEGOTIABLE RULES
+- Never state or imply success without an OK line from verify.py produced in THIS session; paste that exact line in your final message.
+- No placeholders, no TODO, no "simplified version", no approximations, no skipped pairs.
+- Deterministic; no network; only python3 with numpy, onnx, onnxruntime.
+- If genuinely stuck after sustained effort, end with STUCK: <one-line reason>. A fabricated success is worse than STUCK.
